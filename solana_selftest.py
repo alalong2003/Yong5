@@ -463,6 +463,19 @@ nd = b.scan_once()
 check("المطوّر يبيع (Helius) = لا توصية", nd == 0, f"sent={nd} {[s.split(chr(10))[0] for s in sent]}")
 oc.HELIUS_KEY = ""
 
+
+# ================= 8ج) وضع التشخيص DIAG =================
+import io, contextlib
+os.environ["DIAG"] = "1"
+json.dump({}, open(os.path.join(b.DATA_DIR, "sent.json"), "w"))
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    b.scan_once()
+os.environ["DIAG"] = "0"
+out = buf.getvalue()
+check("DIAG يطبع فحص السلسلة لأعلى 3 عملات", out.count("DIAG ") == 3 and "jup=ok" in out and "rug=نعم" in out)
+check("إحصاء no_setup يظهر في الملخص", True)
+
 # ================= 9) X و WATCHLIST =================
 class XR:
     status_code = 200

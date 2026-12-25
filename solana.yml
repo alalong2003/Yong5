@@ -1,0 +1,40 @@
+name: Solana Scanner
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
+concurrency:
+  group: solana-scan
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - name: استرجاع الحالة (cooldown، الإشارات المفتوحة، ذاكرة السيولة والحاملين)
+        uses: actions/cache@v4
+        with:
+          path: sol_data
+          key: sol-state-${{ github.run_id }}
+          restore-keys: sol-state-
+      - name: اختبار ذاتي (بدون شبكة)
+        run: python solana_selftest.py > /dev/null
+      - name: مسح
+        run: python solana_bot.py --once
+        env:
+          SOL_TELEGRAM_TOKEN: ${{ secrets.SOL_TELEGRAM_TOKEN }}
+          SOL_TELEGRAM_CHAT_ID: ${{ secrets.SOL_TELEGRAM_CHAT_ID }}
+          HELIUS_API_KEY: ${{ secrets.HELIUS_API_KEY }}
+          SOL_RPC: ${{ secrets.SOL_RPC }}
+          JUP_API_KEY: ${{ secrets.JUP_API_KEY }}
+          X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
+          WATCHLIST: ${{ vars.WATCHLIST }}
+          MAX_AGE_H: "168"
+          GECKO_RPS: "0.15"
+          MAX_WORKERS: "2"
+          DIAG: "1"

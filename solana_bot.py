@@ -1156,6 +1156,29 @@ def scan_once():
             continue
         if a:
             tech[m] = a
+        else:
+            stats["no_setup"] += 1
+    if _b("DIAG", False):
+        for m in [i["mint"] for i in cands if i["mint"] in work][:3]:
+            info = work[m][0]
+            try:
+                rug = oc.rugcheck(m)
+            except Exception as e:
+                rug = None
+                print(f"DIAG {info['symbol']}: RugCheck فشل ({type(e).__name__})")
+            try:
+                auth = oc.mint_info(m)
+            except Exception as e:
+                auth = None
+                print(f"DIAG {info['symbol']}: RPC فشل ({type(e).__name__})")
+            try:
+                jup = oc.jupiter_roundtrip(m, TRADE_USD)
+            except Exception as e:
+                jup = {"ok": False, "error": type(e).__name__}
+            rk = oc.assess_risk(info, auth, rug, jup, None, info.get("liq_chg60"), info.get("holders_chg"))
+            print(f"DIAG {info['symbol']}: rug={'نعم' if rug else 'لا'} holders={'نعم' if rug and rug.get('has_holders') else 'لا'} "
+                  f"auth={'نعم' if auth else 'لا'} jup={'ok' if jup.get('ok') else jup.get('error') or ('no_route' if jup.get('no_route') else '?')} "
+                  f"loss={rk['roundtrip_loss']} fatal={rk['fatal'][:1]} unverified={rk['unverified']}")
     # المرحلة 2: صفقات الحوض (ميزانية Helius) لأقوى المرشحين + أعلى العملات نشاطاً (لاستراتيجية المحافظ الكبيرة)
     flows = {}
     if oc.HELIUS_KEY and HELIUS_MAX_CALLS > 0:
