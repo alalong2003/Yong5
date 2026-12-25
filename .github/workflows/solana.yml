@@ -1,0 +1,47 @@
+name: Solana Scanner
+
+on:
+  workflow_dispatch:          # التشغيل اليدوي + استدعاء cron-job.org (الأضمن من جدول GitHub)
+  schedule:
+    - cron: "*/15 * * * *"    # احتياطي فقط: جدول GitHub غير مضمون
+
+concurrency:
+  group: solana-scan
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: استرجاع الحالة (cooldown + الإشارات المفتوحة + السجلات)
+        uses: actions/cache@v4
+        with:
+          path: sol_data
+          key: sol-state-${{ github.run_id }}
+          restore-keys: |
+            sol-state-
+
+      - name: اختبار ذاتي سريع (يوقف التشغيل إذا انكسر الكود)
+        run: python solana_selftest.py > /dev/null
+
+      - name: مسح
+        run: python solana_bot.py --once
+        env:
+          SOL_TELEGRAM_TOKEN: ${{ secrets.SOL_TELEGRAM_TOKEN }}
+          SOL_TELEGRAM_CHAT_ID: ${{ secrets.SOL_TELEGRAM_CHAT_ID }}
+          SOL_RPC: ${{ secrets.SOL_RPC }}          # اختياري (Helius مجاني): أنسب من RPC العام
+          MAX_AGE_H: "72"                          # 0 = كل الأعمار
+          # PORTFOLIO_USD: "1000"
