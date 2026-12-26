@@ -40,4 +40,7 @@ jobs:
           MIN_TXNS24: "150"
           GECKO_RPS: "0.15"
           MAX_WORKERS: "2"
+          MIN_TECH_SCORE: "65"
+          MIN_FINAL_SCORE: "70"
+          SCOUT: "1"
           DIAG: "1"
