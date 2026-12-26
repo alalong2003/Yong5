@@ -75,6 +75,23 @@ DAILY_REPORT = _b("DAILY_REPORT", True)
 REQUIRE_SAFETY = _b("REQUIRE_SAFETY", True)     # أي معلومة أساسية تعذّر التحقق منها = لا توصية
 MAX_HOLD_H = 24
 X_BEARER = os.getenv("X_BEARER_TOKEN", "")
+
+# ---- وضع الكشّاف: عملات جديدة جداً (لا شموع كافية للتحليل الفني) ----
+SCOUT = _b("SCOUT", True)
+SCOUT_MIN_AGE_MIN = _f("SCOUT_MIN_AGE_MIN", 10)
+SCOUT_MAX_AGE_H = _f("SCOUT_MAX_AGE_H", 6)
+SCOUT_MIN_LIQ = _f("SCOUT_MIN_LIQ", 8_000)
+SCOUT_MIN_VOL1 = _f("SCOUT_MIN_VOL1", 3_000)
+SCOUT_MIN_TX24 = _f("SCOUT_MIN_TX24", 60)
+SCOUT_MAX_MCAP = _f("SCOUT_MAX_MCAP", 5_000_000)
+SCOUT_MAX_PC1 = _f("SCOUT_MAX_PC1", 120)          # لا نطارد: ارتفاع >120% في ساعة = متأخر
+SCOUT_MIN_SCORE = _f("SCOUT_MIN_SCORE", 55)
+SCOUT_MAX_ANALYZE = int(_f("SCOUT_MAX_ANALYZE", 8))
+SCOUT_MAX_SEND = int(_f("SCOUT_MAX_SEND", 4))
+SCOUT_COOLDOWN_H = _f("SCOUT_COOLDOWN_H", 12)
+SCOUT_STOP_PCT = _f("SCOUT_STOP_PCT", 12)          # خطة نسب ثابتة (لا تحليل شموع): وقف -12%، أهداف +15/+30/+60
+SCOUT_TP_PCT = (15.0, 30.0, 60.0)
+SCOUT_MAX_POS_PCT = _f("SCOUT_MAX_POS_PCT", 2.0)   # سقف حجم المركز للكشّاف
 X_SPIKE_MULT, X_MIN_MENTIONS, X_BONUS = _f("X_SPIKE_MULT", 3.0), _f("X_MIN_MENTIONS", 10), _f("X_BONUS", 5)
 
 STRAT_LABEL = {
@@ -944,6 +961,134 @@ def register(info, a, now=None):
     _save(_p("open_signals.json"), sigs)
 
 
+# ---------------- وضع الكشّاف ----------------
+def scout_ok(info):
+    """مرشّح كشّاف؟ يرجع None إن صلح وإلا سبب الرفض. بلا أي تحليل فني (لا شموع كافية للعملات الحديثة)."""
+    if info["price"] <= 0:
+        return "no_price"
+    age = info["age_h"]
+    if age is None:
+        return "no_age"
+    if age * 60 < SCOUT_MIN_AGE_MIN or age > SCOUT_MAX_AGE_H:
+        return "age"
+    if info["liq"] < SCOUT_MIN_LIQ:
+        return "low_liq"
+    if info["vol1"] < SCOUT_MIN_VOL1:
+        return "low_vol"
+    if info["tx24"] < SCOUT_MIN_TX24:
+        return "few_txns"
+    if info["mcap"] > SCOUT_MAX_MCAP:
+        return "mcap_big"
+    if info["mcap"] > 0 and info["liq"] / info["mcap"] < 0.03:
+        return "liq_vs_mcap"
+    if info["sells1"] < 3 and info["buys1"] > 30:
+        return "no_sells"
+    if info["pc1"] > SCOUT_MAX_PC1:
+        return "already_pumped"
+    if info["pc5"] < -8:
+        return "falling"
+    if info["buy_ratio1"] < 1.05:
+        return "weak_buy"
+    return None
+
+
+def scout_plan(info):
+    e = info["price"]
+    stop = e * (1 - SCOUT_STOP_PCT / 100)
+    risk = e - stop
+    return {"entry": e, "stop": stop, "risk": risk, "tp1": e * (1 + SCOUT_TP_PCT[0] / 100), "tp2": e * (1 + SCOUT_TP_PCT[1] / 100),
+            "tp3": e * (1 + SCOUT_TP_PCT[2] / 100), "headroom_r": None}
+
+
+def scout_message(info, a, risk, rug):
+    pct = lambda v: (v / a["entry"] - 1) * 100
+    age = info["age_h"]
+    age_s = f"{age * 60:.0f} دقيقة" if age < 2 else f"{age:.1f} ساعة"
+    L = [f"🔭 <b>عملة جديدة للمراقبة: {info['symbol']}</b> ({info['name'][:24]})",
+         f"الدرجة: <b>{a['final_score']}/100</b> | وضع الكشّاف: لا تحليل فني (الشموع غير كافية)",
+         f"🕒 العمر: {age_s} | {info['dex']}" + (f" | 🚀 إعلانات مدفوعة {info['boosts']}" if info.get("boosts") else ""),
+         f"💧 السيولة {usd(info['liq'])} | 📊 حجم ساعة {usd(info['vol1'])} | القيمة السوقية {usd(info['mcap']) if info['mcap'] else 'غير متوفرة'}",
+         f"📈 5د {info['pc5']:+.0f}% | 1س {info['pc1']:+.0f}% | شراء/بيع (ساعة): {info['buys1']}/{info['sells1']}"]
+    if rug and rug.get("total_holders"):
+        L.append(f"👥 الحاملون: {rug['total_holders']}" + (f" | أكبر 10 = {rug['top10']:.0f}%" if rug.get("top10") is not None else ""))
+    L += ["", f"💰 سعر الدخول: <code>{fmt(a['entry'])}</code> $",
+          f"🛑 الوقف: <code>{fmt(a['stop'])}</code> ({pct(a['stop']):.0f}%)",
+          f"🎯 الأهداف: <code>{fmt(a['tp1'])}</code> (+{pct(a['tp1']):.0f}%) | <code>{fmt(a['tp2'])}</code> (+{pct(a['tp2']):.0f}%) | <code>{fmt(a['tp3'])}</code> (+{pct(a['tp3']):.0f}%)",
+          f"📐 R:R للهدف 1 بعد التكاليف: {a['rr_tp1']:.2f} (تكلفة {a['cost_pct']:.1f}% عبر {a['cost_source']})",
+          "ℹ️ مستويات بنسب ثابتة وليست من تحليل شموع (لا توجد شموع كافية).",
+          f"📦 حجم استرشادي: لا يزيد عن {a['size_pct']:.1f}% من المحفظة | لا تشترِ بأكثر من <b>{usd(a['max_buy_usd'])}</b>"]
+    L += ["", "✅ <b>الفحوص التي اجتازتها:</b>"] + [f"• {x}" for x in (risk["strong"][:5] + a["flow_why"][:3])]
+    L += ["", "⚠️ <b>المخاطر:</b>"] + [f"• {x}" for x in (risk["warn"][:4] + [f"بيانات ناقصة: {g}" for g in a["data_gaps"][:3]])]
+    L += ["• عملة حديثة جداً: أعلى درجات المخاطرة، ادخل بحجم صغير فقط"]
+    L += ["", f"🪙 العقد:", f"<code>{info['mint']}</code>", f"🔗 Jupiter: https://jup.ag/swap/SOL-{info['mint']}",
+          f"📊 {info['url'] or 'https://dexscreener.com/solana/' + info['pool']}", f"🛡 https://rugcheck.xyz/tokens/{info['mint']}"]
+    if info.get("twitter"):
+        L.append(info["twitter"])
+    L += ["", "⚠️ تحليل آلي وليس نصيحة مالية. تنبيهات فقط."]
+    return "\n".join(L)
+
+
+def run_scout(scouts, mem, state, sol, now, stats):
+    """فحص الأمان الكامل (نفس البوابات) لأحدث العملات، ثم رسالة «مراقبة» لمن يجتاز. يرجع عدد المرسَل."""
+    sent = 0
+    scouts = sorted(scouts, key=rank_key, reverse=True)[:SCOUT_MAX_ANALYZE]
+    for info in scouts:
+        if sent >= SCOUT_MAX_SEND or time.time() > DEADLINE[0] + 120:
+            break
+        m = info["mint"]
+        try:
+            try:
+                rug = oc.rugcheck(m)
+                mem.add(m, now, holders=rug.get("total_holders"))
+            except Exception as e:
+                rug = None
+                print(f"scout rugcheck {info['symbol']}: {type(e).__name__}")
+            try:
+                auth = oc.mint_info(m)
+            except Exception:
+                auth = None
+            try:
+                jup = oc.jupiter_roundtrip(m, TRADE_USD)
+            except Exception as e:
+                jup = {"ok": False, "error": type(e).__name__}
+            risk = oc.assess_risk(info, auth, rug, jup, None, info.get("liq_chg60"), info.get("holders_chg"))
+            fs, gaps, why = oc.flow_score(info, info.get("liq_chg60"), info.get("holders_chg"), None, None)
+            lq = oc.liquidity_quality(info, risk["roundtrip_loss"])
+            score = 0.5 * fs + 0.3 * risk["safety_score"] + 0.2 * lq
+            a = {**scout_plan(info), "key": "scout", "strategy": "كشّاف عملة جديدة", "state": "NEW", "score": 0, "n_penalty": 0,
+                 "reasons": [], "conflicts": [], "resistance": None, "final_score": int(round(score)), "flow_why": why, "data_gaps": gaps}
+            rec = {"mint": m, "symbol": info["symbol"], "key": "scout", "final": a["final_score"], "fatal": risk["fatal"][:3],
+                   "unverified": risk["unverified"], "age_h": info["age_h"], "liq": info["liq"]}
+            code = reason = None
+            if risk["fatal"]:
+                code, reason = "unsafe", risk["fatal"][0]
+            elif risk["unverified"]:
+                code, reason = "unverified", "تعذّر التحقق من: " + "، ".join(risk["unverified"])
+            elif a["final_score"] < SCOUT_MIN_SCORE:
+                code, reason = "low_score", f"الدرجة {a['final_score']} < {SCOUT_MIN_SCORE:g}"
+            else:
+                ok, code2, reason2 = finalize(a, info, risk, jup, sol["level"])
+                if not ok:
+                    code, reason = code2, reason2
+            if code:
+                stats["scout_" + code] += 1
+                log("decisions.jsonl", {**rec, "status": "scout_rejected_" + code, "reason": reason})
+                continue
+            a["size_pct"] = min(a["size_pct"], SCOUT_MAX_POS_PCT)
+            if not tg(scout_message(info, a, risk, rug)):
+                stats["telegram_fail"] += 1
+                continue
+            log("decisions.jsonl", {**rec, "status": "scout_sent", "reason": "اجتاز كل بوابات الأمان"})
+            state["scout:" + m] = now
+            _save(_p("sent.json"), state)
+            sent += 1
+            if TRACK_OUTCOMES:
+                register(info, a)
+        except Exception as e:
+            print(f"scout {info['symbol']}: {e}")
+    return sent
+
+
 MSG = {"tp1": "🎯 الهدف 1 تحقق", "tp2": "🏆 الهدف 2 تحقق", "sl": "🛑 ضُرب وقف الخسارة", "be": "↩️ رجع للدخول بعد الهدف 1",
        "expired": "⌛ انتهت مدة المتابعة (24 ساعة)"}
 
@@ -1097,11 +1242,18 @@ def scan_once():
     mints, src = discover()
     pairs = fetch_pairs(mints)
     mem = oc.Memory(_p("memory.json"))
-    stats, cands = collections.Counter(), []
+    stats, cands, scouts = collections.Counter(), [], []
     for m, info in pairs.items():
         why = prefilter(info)
         if why:
             stats[why] += 1
+        if SCOUT and scout_ok(info) is None and now - state.get("scout:" + m, 0) >= SCOUT_COOLDOWN_H * 3600 \
+                and now - state.get(m, 0) >= COOLDOWN_H * 3600:
+            mem.add(m, now, liq=info["liq"], price=info["price"], vol1=info["vol1"])
+            info["liq_chg60"] = mem.change_pct(m, "liq", 60, now)
+            info["holders_chg"] = mem.change_pct(m, "holders", 60, now)
+            scouts.append(info)
+        if why:
             continue
         mem.add(m, now, liq=info["liq"], price=info["price"], vol1=info["vol1"])
         info["liq_chg60"] = mem.change_pct(m, "liq", 60, now)
@@ -1252,6 +1404,13 @@ def scan_once():
         except Exception as e:
             print(f"{info['symbol']}: {e}")
             traceback.print_exc()
+    if SCOUT and scouts:
+        try:
+            n_sc = run_scout([i for i in scouts if time.time() - state.get(i["mint"], 0) > 60], mem, state, sol, now, stats)
+            sent += n_sc
+            print(f"الكشّاف: {len(scouts)} مرشحة، أُرسل {n_sc}")
+        except Exception as e:
+            print("scout error:", e)
     try:
         mem.save()
     except Exception as e:

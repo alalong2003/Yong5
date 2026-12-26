@@ -12,6 +12,7 @@ b.DATA_DIR = os.environ["SOL_DATA_DIR"]
 for k in sc.LIM:
     sc.LIM[k] = sc.Limiter(0)
 ok_all = True
+b.SCOUT = False        # الاختبارات القديمة بلا كشّاف؛ للكشّاف قسم خاص أدناه
 
 
 def check(name, cond, extra=""):
@@ -475,6 +476,62 @@ os.environ["DIAG"] = "0"
 out = buf.getvalue()
 check("DIAG يطبع فحص السلسلة لأعلى 3 عملات", out.count("DIAG ") == 3 and "jup=ok" in out and "rug=نعم" in out)
 check("إحصاء no_setup يظهر في الملخص", True)
+
+
+# ================= 8د) وضع الكشّاف: عملات جديدة جداً =================
+b.SCOUT = True
+young = []
+for i, (sym, age_min, pc1, liq_) in enumerate([("NEWA", 30, 25, 12000), ("NEWB", 30, 25, 12000), ("PUMPED", 30, 300, 12000), ("TOOYOUNG", 4, 10, 12000), ("THIN", 30, 10, 3000)]):
+    young.append({"chainId": "solana", "dexId": "raydium", "pairAddress": f"YPOOL{i}", "url": "",
+                  "baseToken": {"address": f"YMINT{i}", "symbol": sym, "name": sym}, "quoteToken": {"symbol": "SOL"},
+                  "priceUsd": "0.5", "liquidity": {"usd": liq_}, "marketCap": 90000, "pairCreatedAt": int((time.time() - age_min * 60) * 1000),
+                  "txns": {"m5": {"buys": 12, "sells": 8}, "h1": {"buys": 90, "sells": 60}, "h24": {"buys": 90, "sells": 60}},
+                  "volume": {"h24": 20000, "h6": 20000, "h1": 20000, "m5": 3000}, "priceChange": {"m5": 2.0, "h1": pc1, "h6": pc1}})
+check("كشّاف: ملاءمة المرشح", b.scout_ok(b.parse_pair(young[0], 12000)) is None)
+check("كشّاف: يرفض ما ارتفع 300% (مطاردة)", b.scout_ok(b.parse_pair(young[2], 12000)) == "already_pumped")
+check("كشّاف: يرفض عمر <10 دقائق", b.scout_ok(b.parse_pair(young[3], 12000)) == "age")
+check("كشّاف: يرفض سيولة ضعيفة", b.scout_ok(b.parse_pair(young[4], 3000)) == "low_liq")
+_orig_pairs = list(pairs_raw)
+pairs_raw.extend(young)
+_g = fake_get
+
+
+def get_young(url, host, params=None, headers=None, tries=3):
+    if "token-profiles" in url or "boosts" in url:
+        return [{"chainId": "solana", "tokenAddress": f"YMINT{i}"} for i in range(5)]
+    if "new_pools" in url or "trending" in url:
+        return {"data": []}
+    if "/latest/dex/tokens/" in url and oc.SOL_MINT not in url:
+        return {"pairs": young}
+    return _g(url, host, params, headers, tries)
+
+
+b.get = get_young
+json.dump({}, open(os.path.join(b.DATA_DIR, "sent.json"), "w"))
+sent.clear()
+nsc = b.scan_once()
+heads = [x.split("\n")[0] for x in sent]
+check("كشّاف: يرسل العملتين النظيفتين فقط", nsc == 2 and sum("NEWA" in h or "NEWB" in h for h in heads) == 2 and not any("PUMPED" in h or "THIN" in h or "TOOYOUNG" in h for h in heads), str(heads))
+if sent:
+    check("رسالة الكشّاف: مراقبة + وقف + أهداف + عقد", all(tok in sent[0] for tok in ("للمراقبة", "الوقف", "الأهداف", "YMINT", "نسب ثابتة")))
+    print("\n--- رسالة كشّاف ---\n" + sent[0] + "\n")
+sent.clear()
+check("كشّاف: cooldown 12 ساعة", b.scan_once() == 0)
+MODE["auth"] = "mint"
+json.dump({}, open(os.path.join(b.DATA_DIR, "sent.json"), "w"))
+check("كشّاف: mint مفعّل = لا شيء", b.scan_once() == 0)
+MODE["auth"] = "ok"
+MODE["rug"] = "down"
+json.dump({}, open(os.path.join(b.DATA_DIR, "sent.json"), "w"))
+check("كشّاف: تعذّر RugCheck = لا شيء", b.scan_once() == 0)
+MODE["rug"] = "ok"
+MODE["jup"] = "none"
+json.dump({}, open(os.path.join(b.DATA_DIR, "sent.json"), "w"))
+check("كشّاف: لا مسار بيع = لا شيء", b.scan_once() == 0)
+MODE["jup"] = "ok"
+b.get = _g
+pairs_raw[:] = _orig_pairs
+b.SCOUT = False
 
 # ================= 9) X و WATCHLIST =================
 class XR:
