@@ -34,6 +34,10 @@ jobs:
           JUP_API_KEY: ${{ secrets.JUP_API_KEY }}
           X_BEARER_TOKEN: ${{ secrets.X_BEARER_TOKEN }}
           WATCHLIST: ${{ vars.WATCHLIST }}
-          MAX_AGE_H: "168"
+          MAX_AGE_H: "336"
+          MIN_LIQ: "15000"
+          MIN_VOL24: "30000"
+          MIN_TXNS24: "150"
           GECKO_RPS: "0.15"
           MAX_WORKERS: "2"
+          DIAG: "1"
