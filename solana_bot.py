@@ -1218,6 +1218,31 @@ def _work(info):
     return info, fetch_candles(info["pool"])
 
 
+def tg_check():
+    """فحص تيليجرام في بداية كل تشغيل: يطبع سبب الفشل بوضوح (دون طباعة التوكن)، ويرسل رسالة اختبار إن TG_TEST=1."""
+    if not TOKEN or not CHAT_ID:
+        print("❌ تيليجرام: SOL_TELEGRAM_TOKEN أو SOL_TELEGRAM_CHAT_ID فارغ")
+        return False
+    tk = TOKEN.strip()
+    if tk != TOKEN or tk.lower().startswith("bot") or ":" not in tk:
+        print("❌ تيليجرام: شكل التوكن خاطئ (يجب أن يكون مثل 123456789:ABC... بلا كلمة bot وبلا مسافات أو أسطر)")
+        return False
+    try:
+        r = requests.get(f"https://api.telegram.org/bot{tk}/getMe", timeout=15)
+        if not (r.ok and r.json().get("ok")):
+            print(f"❌ تيليجرام getMe: {r.status_code} — التوكن غير صالح (انسخه من BotFather من جديد)")
+            return False
+        print("✅ تيليجرام: التوكن صالح — البوت @" + str(r.json()["result"].get("username")))
+    except Exception as e:
+        print("تيليجرام getMe تعذّر:", type(e).__name__)
+        return False
+    if _b("TG_TEST", False):
+        ok = tg("✅ اختبار: بوت سولانا متصل ويرسل إلى هذه المحادثة.")
+        print("اختبار الإرسال:", "نجح" if ok else "فشل (راجع SOL_TELEGRAM_CHAT_ID، وتأكد أنك ضغطت Start على البوت)")
+        return ok
+    return True
+
+
 def scan_once():
     t0 = time.time()
     now = t0
@@ -1228,6 +1253,7 @@ def scan_once():
                 print(f"نتائج جديدة: {n}\n{summary_text()}")
         except Exception as e:
             print("outcomes error:", e)
+    tg_check()
     sol = sol_context()
     print(f"SOL 1س {sol['pc1']:+.1f}% | 6س {sol['pc6']:+.1f}% | الحالة: {sol['level']}")
     if sol["level"] == "crash":
