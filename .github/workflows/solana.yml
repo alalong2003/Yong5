@@ -43,4 +43,5 @@ jobs:
           MIN_TECH_SCORE: "65"
           MIN_FINAL_SCORE: "70"
           SCOUT: "1"
+          TG_TEST: "1"
           DIAG: "1"
